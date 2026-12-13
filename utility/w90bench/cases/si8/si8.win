@@ -1,0 +1,30 @@
+num_bands = 40
+num_wann = 32
+dis_froz_max = 6.5
+dis_win_max = 17.0
+num_iter = 200
+dis_num_iter = 200
+conv_tol = 1e-10
+conv_window = 3
+begin projections
+Si:sp3
+end projections
+begin unit_cell_cart
+ang
+5.429358 0 0
+0 5.429358 0
+0 0 5.429358
+end unit_cell_cart
+begin atoms_frac
+Si 0.0000 0.0000 0.0000
+Si 0.0000 0.5000 0.5000
+Si 0.5000 0.0000 0.5000
+Si 0.5000 0.5000 0.0000
+Si 0.2500 0.2500 0.2500
+Si 0.2500 0.7500 0.7500
+Si 0.7500 0.2500 0.7500
+Si 0.7500 0.7500 0.2500
+end atoms_frac
+mp_grid = 4 4 4
+begin kpoints
+end kpoints

@@ -153,6 +153,13 @@ contains
     complex(kind=dp), allocatable  :: cdq(:, :, :)!,cdqkeep(:,:,:)
     ! cdqkeep is replaced by cdqkeep_loc
     complex(kind=dp), allocatable  :: cdqkeep_loc(:, :, :)
+    ! eigen-decomposition of i*cdqkeep_loc, shared by the trial and the optimal step
+    ! (exp(s*cdq) = V exp(-i*s*lambda) V^dagger with i*cdq = V lambda V^dagger)
+    complex(kind=dp), allocatable  :: dir_vec(:, :, :)
+    real(kind=dp), allocatable     :: dir_val(:, :)
+    logical                        :: dir_ok
+    integer                        :: dir_info
+    real(kind=dp)                  :: dir_scale
     complex(kind=dp), allocatable  :: cz(:, :)
     complex(kind=dp), allocatable  :: cmtmp(:, :), tmp_cdq(:, :)
     ! complex(kind=dp), allocatable  :: m0(:,:,:,:),u0(:,:,:)
@@ -369,6 +376,13 @@ contains
       call set_error_alloc(error, 'Error in allocating cdqkeep_loc in wann_main', comm)
       return
     end if
+    allocate (dir_vec(num_wann, num_wann, nkrank), dir_val(num_wann, nkrank), stat=ierr)
+    if (ierr /= 0) then
+      call set_error_alloc(error, 'Error in allocating dir_vec in wann_main', comm)
+      return
+    end if
+    dir_ok = .false.
+    dir_scale = 0.0_dp
     if (optimisation > 0) then
       allocate (m0_loc(num_wann, num_wann, kmesh_info%nntot, nkrank), stat=ierr)
     end if
@@ -612,6 +626,20 @@ contains
       ! save search direction
       cdqkeep_loc(:, :, :) = cdq_loc(:, :, :)
 
+      ! diagonalise the search direction once; both line-search steps reuse it
+      dir_ok = .false.
+      if ((.not. wann_control%lfixstep) .and. (.not. lsitesymmetry)) then
+        if (print_output%timing_level > 1) call io_stopwatch_start('wann: main: dir_eig', timer)
+        dir_ok = .true.
+        do nkp_loc = 1, nkrank
+          dir_vec(:, :, nkp_loc) = cmplx_i*cdqkeep_loc(:, :, nkp_loc)
+          call zheev('V', 'U', num_wann, dir_vec(:, :, nkp_loc), num_wann, dir_val(:, nkp_loc), &
+                     cwork, 4*num_wann, rwork, dir_info)
+          if (dir_info .ne. 0) dir_ok = .false.
+        end do
+        if (print_output%timing_level > 1) call io_stopwatch_stop('wann: main: dir_eig', timer)
+      end if
+
       ! check whether we're doing fixed step lengths
       if (wann_control%lfixstep) then
 
@@ -622,6 +650,7 @@ contains
 
         ! take trial step
         cdq_loc(:, :, :) = cdqkeep_loc(:, :, :)*(wann_control%trial_step/(4.0_dp*kmesh_info%wbtot))
+        dir_scale = wann_control%trial_step/(4.0_dp*kmesh_info%wbtot)
 
         ! store original U and M before rotating
         u0_loc = u_matrix_loc
@@ -682,6 +711,7 @@ contains
 
         ! take optimal step
         cdq_loc(:, :, :) = cdqkeep_loc(:, :, :)*(alphamin/(4.0_dp*kmesh_info%wbtot))
+        dir_scale = alphamin/(4.0_dp*kmesh_info%wbtot)
 
         ! if doing a line search then restore original U and M before rotating
         if (.not. wann_control%lfixstep) then
@@ -970,6 +1000,7 @@ contains
       call set_error_dealloc(error, 'Error in deallocating cdodq_loc in wann_main', comm)
       return
     end if
+    deallocate (dir_vec, dir_val)
     deallocate (cdqkeep_loc, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating cdqkeep_loc in wann_main', comm)
@@ -1580,12 +1611,21 @@ contains
 
       if (timing_level > 1 .and. print_output%iprint > 0) call io_stopwatch_start('wann: main: u_and_m', timer)
 
+      if (timing_level > 1) call io_stopwatch_start('u_and_m: exp', timer)
       do nkp_loc = 1, nkrank
         nkp = global_k(nkp_loc)
         if (lsitesymmetry) then
           if (sitesym%ir2ik(sitesym%ik2ir(nkp)) .ne. nkp) cycle
         end if
 
+        if (dir_ok) then
+          ! cdq_loc = dir_scale * cdqkeep_loc, whose eigenvectors are already known
+          do i = 1, num_wann
+            cmtmp(:, i) = dir_vec(:, i, nkp_loc)*exp(-cmplx_i*dir_scale*dir_val(i, nkp_loc))
+          end do
+          call utility_zgemm(cdq_loc(:, :, nkp_loc), cmtmp, 'N', dir_vec(:, :, nkp_loc), 'C', num_wann)
+          cycle
+        end if
         ! cdq(nkp) is anti-Hermitian; tmp_cdq = i*cdq  is Hermitian
         tmp_cdq(:, :) = cmplx_i*cdq_loc(:, :, nkp_loc)
         ! Hermitian matrix eigen-solver
@@ -1618,6 +1658,8 @@ contains
         end if
       end do
 
+      if (timing_level > 1) call io_stopwatch_stop('u_and_m: exp', timer)
+      if (timing_level > 1) call io_stopwatch_start('u_and_m: comm', timer)
       ! each process communicates its result to other processes
       cdq(:, :, :) = 0.0_dp
       do nkp_loc = 1, nkrank
@@ -1653,6 +1695,8 @@ contains
         end do
       end if
 
+      if (timing_level > 1) call io_stopwatch_stop('u_and_m: comm', timer)
+      if (timing_level > 1) call io_stopwatch_start('u_and_m: rotate', timer)
       ! the orbitals are rotated
       do nkp_loc = 1, nkrank
         ! cmtmp = U(k) . cdq(k)
@@ -1676,6 +1720,7 @@ contains
         end do
       end do
 
+      if (timing_level > 1) call io_stopwatch_stop('u_and_m: rotate', timer)
       if (timing_level > 1) call io_stopwatch_stop('wann: main: u_and_m', timer)
     end subroutine internal_new_u_and_m
 

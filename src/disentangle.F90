@@ -2468,6 +2468,11 @@ contains
     ! Internal variables
     integer :: i, j, l, m, n, nn, nkp, nkp2, info, ierr, ndimk, p
     integer :: icompflag, iter, ndiff
+    ! work arrays for ZHEEVR on the Z matrix
+    integer :: nsel, lzw, lzr, lzi
+    integer, allocatable :: isuppz(:), ziwork(:)
+    real(kind=dp), allocatable :: zw(:), zrwork(:)
+    complex(kind=dp), allocatable :: zfull(:, :), zvec(:, :), zwork(:)
     real(kind=dp) :: womegai, wkomegai, womegai1, rsum, delta_womegai
     real(kind=dp), allocatable :: wkomegai1(:)
     real(kind=dp), allocatable :: history(:)
@@ -2796,44 +2801,39 @@ contains
           end do
         else
           if (num_wann .gt. ndimfroz(nkp)) then
-            ! Diagonalize Z matrix
-            do j = 1, dis_manifold%ndimwin(nkp) - ndimfroz(nkp)
-              do i = 1, j
-                cap(i + ((j - 1)*j)/2) = czmat_in_loc(i, j, nkp_loc)
-              end do
-            end do
+            ! Diagonalize Z matrix: only the num_wann - ndimfroz largest eigenpairs are needed
             ndiff = dis_manifold%ndimwin(nkp) - ndimfroz(nkp)
-            call ZHPEVX('V', 'A', 'U', ndiff, cap, 0.0_dp, 0.0_dp, 0, 0, &
-                        -1.0_dp, m, w, cz, num_bands, cwork, rwork, iwork, ifail, info)
-            if (info .lt. 0) then
-              if (on_root) then
-                write (stdout, *) ' *** ERROR *** ZHPEVX WHILE DIAGONALIZING Z MATRIX'
-                write (stdout, *) ' THE ', -info, ' ARGUMENT OF ZHPEVX HAD AN ILLEGAL VALUE'
-              end if
-              call set_error_fatal(error, ' dis_extract: error', comm)
-              return
-            end if
-            if (info .gt. 0) then
-              if (on_root) write (stdout, *) ' *** ERROR *** ZHPEVX WHILE DIAGONALIZING Z MATRIX'
-              if (on_root) write (stdout, *) info, ' EIGENVECTORS FAILED TO CONVERGE'
+            nsel = num_wann - ndimfroz(nkp)
+            allocate (zfull(ndiff, ndiff), zvec(ndiff, nsel), zw(ndiff), isuppz(2*nsel))
+            zfull(:, :) = czmat_in_loc(1:ndiff, 1:ndiff, nkp_loc)
+            allocate (zwork(1), zrwork(1), ziwork(1))
+            call zheevr('V', 'I', 'U', ndiff, zfull, ndiff, 0.0_dp, 0.0_dp, ndiff - nsel + 1, ndiff, &
+                        0.0_dp, m, zw, zvec, ndiff, isuppz, zwork, -1, zrwork, -1, ziwork, -1, info)
+            lzw = int(real(zwork(1))); lzr = int(zrwork(1)); lzi = ziwork(1)
+            deallocate (zwork, zrwork, ziwork)
+            allocate (zwork(lzw), zrwork(lzr), ziwork(lzi))
+            call zheevr('V', 'I', 'U', ndiff, zfull, ndiff, 0.0_dp, 0.0_dp, ndiff - nsel + 1, ndiff, &
+                        0.0_dp, m, zw, zvec, ndiff, isuppz, zwork, lzw, zrwork, lzr, ziwork, lzi, info)
+            deallocate (zwork, zrwork, ziwork)
+            if (info .ne. 0 .or. m .ne. nsel) then
+              if (on_root) write (stdout, *) ' *** ERROR *** ZHEEVR WHILE DIAGONALIZING Z MATRIX, info = ', info
               call set_error_fatal(error, ' dis_extract: error', comm)
               return
             end if
 
-            ! Update the optimal subspace by incorporating the num_wann-ndimfroz(nkp) l
-            ! eigenvectors of the Z matrix into u_matrix_opt. Also, add contribution from
-            ! non-frozen states to wkomegai1(nkp) (minus the corresponding eigenvalu
+            ! Update the optimal subspace with the nsel leading eigenvectors of Z and add
+            ! the contribution of the non-frozen states to wkomegai1
             m = ndimfroz(nkp)
-            do j = dis_manifold%ndimwin(nkp) - num_wann + 1, dis_manifold%ndimwin(nkp) - ndimfroz(nkp)
+            do j = 1, nsel
               m = m + 1
-              wkomegai1_loc(nkp_loc) = wkomegai1_loc(nkp_loc) - w(j)
+              wkomegai1_loc(nkp_loc) = wkomegai1_loc(nkp_loc) - zw(j)
               u_matrix_opt_loc(1:dis_manifold%ndimwin(nkp), m, nkp_loc) = cmplx_0
-              ndimk = dis_manifold%ndimwin(nkp) - ndimfroz(nkp)
-              do i = 1, ndimk
+              do i = 1, ndiff
                 p = indxnfroz(i, nkp)
-                u_matrix_opt_loc(p, m, nkp_loc) = cz(i, j)
+                u_matrix_opt_loc(p, m, nkp_loc) = zvec(i, j)
               end do
             end do
+            deallocate (zfull, zvec, zw, isuppz)
           end if
           ! [if num_wann>ndimfroz(nkp)]
         end if !RS:
@@ -3454,31 +3454,33 @@ contains
     !! HERMITIAN MATRIX AT THE NKP-TH K-POINT
 
     ! local variables
-    integer          :: l, m, n, p, q, nn, nkp2, ndimk
-    complex(kind=dp) :: csum
+    integer          :: m, n, nn, nkp2, ndimk
+    complex(kind=dp), allocatable :: cbw_nf(:, :)
 
     if (timing_level > 1) call io_stopwatch_start('dis: extract: zmatrix', timer)
 
     cmtrx = cmplx_0
     ndimk = ndimwin(nkp) - ndimfroz(nkp)
-    do nn = 1, nntot
-      nkp2 = nnlist(nkp, nn)
-      call zgemm('N', 'N', num_bands, num_wann, ndimwin(nkp2), cmplx_1, &
-                 m_matrix_orig_local(:, :, nn, nkp_loc), num_bands, u_matrix_opt(:, :, nkp2), &
-                 num_bands, cmplx_0, cbw, num_bands)
+    if (ndimk > 0) then
+      allocate (cbw_nf(ndimk, num_wann))
+      do nn = 1, nntot
+        nkp2 = nnlist(nkp, nn)
+        call zgemm('N', 'N', num_bands, num_wann, ndimwin(nkp2), cmplx_1, &
+                   m_matrix_orig_local(:, :, nn, nkp_loc), num_bands, u_matrix_opt(:, :, nkp2), &
+                   num_bands, cmplx_0, cbw, num_bands)
+        ! gather the non-frozen rows, then Z += wb * B B^dagger (upper triangle) with one ZHERK
+        do n = 1, ndimk
+          cbw_nf(n, :) = cbw(indxnfroz(n, nkp), 1:num_wann)
+        end do
+        call zherk('U', 'N', ndimk, num_wann, wb(nn), cbw_nf, ndimk, 1.0_dp, cmtrx, size(cmtrx, 1))
+      end do
+      deallocate (cbw_nf)
       do n = 1, ndimk
-        q = indxnfroz(n, nkp)
-        do m = 1, n
-          p = indxnfroz(m, nkp)
-          csum = cmplx_0
-          do l = 1, num_wann
-            csum = csum + cbw(p, l)*conjg(cbw(q, l))
-          end do
-          cmtrx(m, n) = cmtrx(m, n) + cmplx(wb(nn), 0.0_dp, kind=dp)*csum
+        do m = 1, n - 1
           cmtrx(n, m) = conjg(cmtrx(m, n))
         end do
       end do
-    end do
+    end if
 
     if (timing_level > 1) call io_stopwatch_stop('dis: extract: zmatrix', timer)
 

@@ -2814,21 +2814,23 @@ contains
           end do
         else
           if (num_wann .gt. ndimfroz(nkp)) then
-            ! Diagonalize Z matrix: only the num_wann - ndimfroz largest eigenpairs are needed
+            ! Diagonalize Z matrix and keep the num_wann - ndimfroz largest eigenpairs.
+            ! For these small matrices the full MRRR solve (RANGE='A') is about twice as fast
+            ! as the subset solve (RANGE='I'), which falls back to a slower path in LAPACK.
             ndiff = dis_manifold%ndimwin(nkp) - ndimfroz(nkp)
             nsel = num_wann - ndimfroz(nkp)
-            allocate (zfull(ndiff, ndiff), zvec(ndiff, nsel), zw(ndiff), isuppz(2*nsel))
+            allocate (zfull(ndiff, ndiff), zvec(ndiff, ndiff), zw(ndiff), isuppz(2*ndiff))
             zfull(:, :) = czmat_in_loc(1:ndiff, 1:ndiff, nkp_loc)
             allocate (zwork(1), zrwork(1), ziwork(1))
-            call zheevr('V', 'I', 'U', ndiff, zfull, ndiff, 0.0_dp, 0.0_dp, ndiff - nsel + 1, ndiff, &
+            call zheevr('V', 'A', 'U', ndiff, zfull, ndiff, 0.0_dp, 0.0_dp, 1, ndiff, &
                         0.0_dp, m, zw, zvec, ndiff, isuppz, zwork, -1, zrwork, -1, ziwork, -1, info)
             lzw = int(real(zwork(1))); lzr = int(zrwork(1)); lzi = ziwork(1)
             deallocate (zwork, zrwork, ziwork)
             allocate (zwork(lzw), zrwork(lzr), ziwork(lzi))
-            call zheevr('V', 'I', 'U', ndiff, zfull, ndiff, 0.0_dp, 0.0_dp, ndiff - nsel + 1, ndiff, &
+            call zheevr('V', 'A', 'U', ndiff, zfull, ndiff, 0.0_dp, 0.0_dp, 1, ndiff, &
                         0.0_dp, m, zw, zvec, ndiff, isuppz, zwork, lzw, zrwork, lzr, ziwork, lzi, info)
             deallocate (zwork, zrwork, ziwork)
-            if (info .ne. 0 .or. m .ne. nsel) then
+            if (info .ne. 0 .or. m .ne. ndiff) then
               if (on_root) write (stdout, *) ' *** ERROR *** ZHEEVR WHILE DIAGONALIZING Z MATRIX, info = ', info
               call set_error_fatal(error, ' dis_extract: error', comm)
               return
@@ -2837,7 +2839,7 @@ contains
             ! Update the optimal subspace with the nsel leading eigenvectors of Z and add
             ! the contribution of the non-frozen states to wkomegai1
             m = ndimfroz(nkp)
-            do j = 1, nsel
+            do j = ndiff - nsel + 1, ndiff
               m = m + 1
               wkomegai1_loc(nkp_loc) = wkomegai1_loc(nkp_loc) - zw(j)
               u_matrix_opt_loc(1:dis_manifold%ndimwin(nkp), m, nkp_loc) = cmplx_0

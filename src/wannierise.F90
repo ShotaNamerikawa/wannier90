@@ -159,6 +159,7 @@ contains
     real(kind=dp), allocatable     :: dir_val(:, :)
     logical                        :: dir_ok
     integer                        :: dir_info, dir_lz, dir_lr, dir_li
+    logical                        :: fast_trial
     complex(kind=dp), allocatable  :: dir_zwork(:)
     real(kind=dp), allocatable     :: dir_rwork(:)
     integer, allocatable           :: dir_iwork(:)
@@ -386,6 +387,7 @@ contains
     end if
     dir_ok = .false.
     dir_scale = 0.0_dp
+    fast_trial = .false.
     if (optimisation > 0) then
       allocate (m0_loc(num_wann, num_wann, kmesh_info%nntot, nkrank), stat=ierr)
     end if
@@ -666,6 +668,15 @@ contains
         cdq_loc(:, :, :) = cdqkeep_loc(:, :, :)*(wann_control%trial_step/(4.0_dp*kmesh_info%wbtot))
         dir_scale = wann_control%trial_step/(4.0_dp*kmesh_info%wbtot)
 
+        ! The trial step is only used for its total spread. When possible, obtain it from the
+        ! diagonal of the rotated M alone (Omega_OD follows from Omega_I, since sum_mn |M_mn|^2
+        ! is invariant), without rotating U and the full M.
+        fast_trial = dir_ok .and. (.not. wann_control%use_ss_functional) .and. &
+                     (.not. wann_control%constrain%selective_loc) .and. (.not. lsitesymmetry)
+        if (fast_trial) then
+          call internal_trial_spread(trial_spread)
+          if (allocated(error)) return
+        else
         ! store original U and M before rotating
         u0_loc = u_matrix_loc
 
@@ -690,6 +701,7 @@ contains
                         omega%invariant, ln_tmp_loc, m_matrix_loc, lambda_loc, first_pass, timer, &
                         nkrank, global_k, error, comm)
         if (allocated(error)) return
+        end if
 
         ! Calculate optimal step (alphamin)
         call internal_optimal_step(wann_spread, trial_spread, doda0, alphamin, falphamin, lquad, &
@@ -720,15 +732,19 @@ contains
         write (stdout, *) ' LINE --> CG coefficient                :', gcfac
       end if
 
+      ! with the fast trial step nothing was rotated, so an unsuccessful parabolic search
+      ! takes the trial step here (same result as keeping the rotated trial state)
+      if (fast_trial .and. (.not. lquad) .and. (.not. wann_control%lfixstep)) alphamin = wann_control%trial_step
+
       ! if taking a fixed step or if parabolic line search was successful
-      if (wann_control%lfixstep .or. lquad) then
+      if (wann_control%lfixstep .or. lquad .or. fast_trial) then
 
         ! take optimal step
         cdq_loc(:, :, :) = cdqkeep_loc(:, :, :)*(alphamin/(4.0_dp*kmesh_info%wbtot))
         dir_scale = alphamin/(4.0_dp*kmesh_info%wbtot)
 
         ! if doing a line search then restore original U and M before rotating
-        if (.not. wann_control%lfixstep) then
+        if ((.not. wann_control%lfixstep) .and. (.not. fast_trial)) then
           u_matrix_loc = u0_loc
           if (optimisation <= 0) then
             read (page_unit) m_matrix_loc
@@ -1124,6 +1140,91 @@ contains
 1001 format(2x, 'Sum of centres and spreads', 1x, '(', f10.6, ',', f10.6, ',', f10.6, ' )', f15.8)
 
   contains
+
+    subroutine internal_trial_spread(tspread)
+      !================================================!
+      !
+      !! Total spread at the trial step from the diagonal of M' = cdq_k^+ M cdq_{k+b},
+      !! with cdq = exp(dir_scale * search direction) built from dir_vec/dir_val.
+      !! Omega_OD = sum_b wb (N - sum_n |M'_nn|^2)/Nk - Omega_I (Frobenius norm invariance).
+      !! Leaves U, M, rave, r2ave and ln_tmp_loc untouched.
+      !
+      !================================================!
+      use w90_comms, only: comms_allreduce
+      use w90_io, only: io_stopwatch_start, io_stopwatch_stop
+      implicit none
+      type(localisation_vars_type), intent(out) :: tspread
+      complex(kind=dp), allocatable :: mdiag(:, :, :), tmat(:, :)
+      real(kind=dp), allocatable :: lnt(:, :, :), rv(:, :)
+      real(kind=dp) :: odsum, dsum, brn
+      integer :: i, n, nn, nkp, nkp2, nkp_loc
+
+      if (print_output%timing_level > 1) call io_stopwatch_start('wann: main: trial_fast', timer)
+      ! rotation matrices at the trial step, gathered on all ranks (neighbours may be remote)
+      cdq(:, :, :) = cmplx_0
+      do nkp_loc = 1, nkrank
+        do i = 1, num_wann
+          cmtmp(:, i) = dir_vec(:, i, nkp_loc)*exp(-cmplx_i*dir_scale*dir_val(i, nkp_loc))
+        end do
+        call utility_zgemm(cdq(:, :, global_k(nkp_loc)), cmtmp, 'N', dir_vec(:, :, nkp_loc), 'C', num_wann)
+      end do
+      call comms_allreduce(cdq(1, 1, 1), num_wann*num_wann*num_kpts, 'SUM', error, comm)
+      if (allocated(error)) return
+
+      allocate (mdiag(num_wann, kmesh_info%nntot, nkrank), tmat(num_wann, num_wann))
+      allocate (lnt(num_wann, kmesh_info%nntot, nkrank), rv(3, num_wann))
+      do nkp_loc = 1, nkrank
+        nkp = global_k(nkp_loc)
+        do nn = 1, kmesh_info%nntot
+          nkp2 = kmesh_info%nnlist(nkp, nn)
+          call zgemm('N', 'N', num_wann, num_wann, num_wann, cmplx_1, m_matrix_loc(1:num_wann, 1:num_wann, nn, nkp_loc), &
+                     num_wann, cdq(:, :, nkp2), num_wann, cmplx_0, tmat, num_wann)
+          do n = 1, num_wann
+            mdiag(n, nn, nkp_loc) = dot_product(cdq(:, n, nkp), tmat(:, n))
+          end do
+        end do
+      end do
+
+      ! same expressions as wann_omega (standard functional)
+      rv = 0.0_dp
+      odsum = 0.0_dp
+      do nkp_loc = 1, nkrank
+        nkp = global_k(nkp_loc)
+        do nn = 1, kmesh_info%nntot
+          do n = 1, num_wann
+            lnt(n, nn, nkp_loc) = aimag(log(csheet(n, nn, nkp)*mdiag(n, nn, nkp_loc))) - sheet(n, nn, nkp)
+            rv(:, n) = rv(:, n) + kmesh_info%wb(nn)*kmesh_info%bk(:, nn, nkp)*lnt(n, nn, nkp_loc)
+            odsum = odsum + kmesh_info%wb(nn)*(1.0_dp - real(mdiag(n, nn, nkp_loc)*conjg(mdiag(n, nn, nkp_loc)), dp))
+          end do
+        end do
+      end do
+      call comms_allreduce(rv(1, 1), 3*num_wann, 'SUM', error, comm)
+      if (allocated(error)) return
+      call comms_allreduce(odsum, 1, 'SUM', error, comm)
+      if (allocated(error)) return
+      rv = -rv/real(num_kpts, dp)
+      dsum = 0.0_dp
+      do nkp_loc = 1, nkrank
+        nkp = global_k(nkp_loc)
+        do nn = 1, kmesh_info%nntot
+          do n = 1, num_wann
+            brn = sum(kmesh_info%bk(:, nn, nkp)*rv(:, n))
+            dsum = dsum + kmesh_info%wb(nn)*(lnt(n, nn, nkp_loc) + brn)**2
+          end do
+        end do
+      end do
+      call comms_allreduce(dsum, 1, 'SUM', error, comm)
+      if (allocated(error)) return
+
+      tspread%om_i = omega%invariant
+      tspread%om_d = dsum/real(num_kpts, dp)
+      tspread%om_od = odsum/real(num_kpts, dp) - omega%invariant
+      tspread%om_iod = 0.0_dp
+      tspread%om_nu = 0.0_dp
+      tspread%om_tot = tspread%om_i + tspread%om_d + tspread%om_od
+      deallocate (mdiag, tmat, lnt, rv)
+      if (print_output%timing_level > 1) call io_stopwatch_stop('wann: main: trial_fast', timer)
+    end subroutine internal_trial_spread
 
     !================================================!
     subroutine internal_random_noise(conv_noise_amp, num_wann, nkrank, cdq_loc)

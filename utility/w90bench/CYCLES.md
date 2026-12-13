@@ -18,3 +18,4 @@ all-reduce of u_matrix_opt and did not change. Timings in this container vary by
 
 From cycle 6 on, timings are compared against the previous cycle's binary in interleaved runs because the
 container's run-to-run variation (+-10 %) is as large as the remaining gains.
+| 7 | wannierise: trial step of the line search computes only diag(cdq_k^+ M cdq_{k+b}) (one ZGEMM instead of two per (k,b), no U update, no M backup/restore); Omega_OD from Omega_I by Frobenius-norm invariance. Standard functional only (not SS, selective localisation or site symmetry) | src/wannierise.F90 | Si8 wannier90.x wall (4 MPI, interleaved with cycle-6 binary); serial wann: main | 6.07-7.09 s; 8.95 s | 5.64-5.83 s; 7.34 s | 5 systems vs original: Omega <= 3e-7 A^2, centres <= 2e-6 A, spreads <= 6e-6 A^2, bands <= 0.02 meV (the trial spread differs at rounding level, so the iteration path is not bit-identical) |

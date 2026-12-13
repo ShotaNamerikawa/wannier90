@@ -1,0 +1,30 @@
+num_bands = 40
+num_wann = 30
+spinors = true
+exclude_bands = 1-60
+dis_froz_max = FROZMAX
+dis_win_max = 100.0
+num_iter = 200
+dis_num_iter = 200
+conv_tol = 1e-10
+conv_window = 3
+begin projections
+Bi:p
+Te:p
+end projections
+begin unit_cell_cart
+ang
+    2.19300000    -1.26612914    10.16566667
+    0.00000000     2.53225828    10.16566667
+   -2.19300000    -1.26612914    10.16566667
+end unit_cell_cart
+begin atoms_frac
+Bi 0.400000 0.400000 0.400000
+Bi 0.600000 0.600000 0.600000
+Te 0.000000 0.000000 0.000000
+Te 0.209300 0.209300 0.209300
+Te 0.790700 0.790700 0.790700
+end atoms_frac
+mp_grid = 4 4 4
+begin kpoints
+end kpoints

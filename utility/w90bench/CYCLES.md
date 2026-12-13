@@ -34,3 +34,22 @@ Final Omega differs by 3e-7 A^2. Stopped here: every remaining item is below ~0.
 (wannierise ZHEEVD/ZGEMM on 32x32 matrices already run near the single-core BLAS peak,
 the Z-matrix ZHEEVR, formatted .mmn write/read, wavefunction reads in pw2wannier90),
 and changing any one of them moves the total by less than the run-to-run noise.
+
+## Heavier check: Bi2Te3 with SOC (cases/bi2te3)
+
+Rhombohedral 5 atoms, PseudoDojo FR ONCV (Bi 5d, Te 4d in valence), 45 Ry, noncollinear + SOC,
+4x4x4 k (64 points, no symmetry), nbnd 100, exclude_bands 1-60, num_bands 40, 30 spinor WFs (Bi p, Te p),
+dis_froz_max = E_F + 1 eV (E_F = 9.44 eV; replace FROZMAX in bt.win). 4 MPI.
+
+| stage | original | cycles 1-9 |
+|---|---|---|
+| scf / nscf (pw.x, unchanged) | 8.4 min / 24 min | same |
+| pw2wannier90.x (original without -nk / with -nk 4) | 120.8 s / 108.7 s | 12.1 s (compute_u_kb 69 s -> 5.9 s, compute_amn 45 s -> 0.9 s) |
+| wannier90.x, 200 iterations | 9.6 s | 7.7 s |
+| wannier90.x, 3000 iterations | 77 s | 48 s |
+
+Mmn identical (1e-12), Amn 5e-9. Disentanglement identical. Wannierisation is not converged after 200
+(or even 3000) iterations in this case (flat spread functional), so rounding-level differences move the
+trajectory: after 200 iterations dOmega = 9e-6 A^2 of 380 A^2, centres 1.6e-5 A, bands 0.009 meV; the
+original code alone run on 3 instead of 4 MPI ranks differs by 1.4e-6 A^2 / 3e-6 A (200 it) and
+7.7e-6 A^2 / 6.5e-4 A (3000 it), against 3.1e-5 A^2 / 2.6e-3 A for the modified code at 3000 iterations.

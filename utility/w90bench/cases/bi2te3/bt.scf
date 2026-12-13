@@ -1,0 +1,25 @@
+&control
+ calculation='scf', prefix='bt', outdir='./', pseudo_dir='../../pseudo/'
+/
+&system
+ ibrav=0, nat=5, ntyp=2, ecutwfc=45.0, noncolin=.true., lspinorb=.true.,
+ occupations='smearing', smearing='mv', degauss=0.01
+/
+&electrons
+ conv_thr=1e-9, mixing_beta=0.3
+/
+ATOMIC_SPECIES
+Bi 208.98 Bi-d_r.upf
+Te 127.60 Te-d_r.upf
+CELL_PARAMETERS angstrom
+    2.19300000    -1.26612914    10.16566667
+    0.00000000     2.53225828    10.16566667
+   -2.19300000    -1.26612914    10.16566667
+ATOMIC_POSITIONS crystal
+Bi 0.400000 0.400000 0.400000
+Bi 0.600000 0.600000 0.600000
+Te 0.000000 0.000000 0.000000
+Te 0.209300 0.209300 0.209300
+Te 0.790700 0.790700 0.790700
+K_POINTS automatic
+4 4 4 0 0 0

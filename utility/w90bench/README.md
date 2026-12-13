@@ -59,3 +59,8 @@ d r=3 zona=0.8 off-site with rotated axes; 13 projections). Result (2026-12-13):
 | QE develop fdfd371 | 6.2e-8 |
 | QE develop + qe-patches/02 | 6.2e-8 |
 | QE 7.6 release | 1.6 (r=1: 2e-3, r=2: 0.5, r=3: up to 2) |
+
+### End-to-end Mmn check (`check_mmn.py`)
+
+Recomputes M_mn(k,b) = sum_G c*_mk(G) c_n,k2(G+G0) from the saved wavefunctions (NC, collinear).
+cases/si_amncheck with QE develop + qe-patches/02: max abs(dM) = 7.0e-13 (2026-12-13).

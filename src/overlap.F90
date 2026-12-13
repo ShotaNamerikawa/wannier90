@@ -274,6 +274,15 @@ contains
     end if
     do ncount = 1, num_mmn
       read (mmn_in, *, err=103, end=103) nkp, nkp2, nnl, nnm, nnn
+      if (nkp < 1 .or. nkp > num_kpts) goto 103
+      if (dist_k(nkp) /= my_node_id) then
+        ! Every rank reads the file; only parse the blocks of k-points held by this rank
+        ! and skip the other records without converting the numbers.
+        do n = 1, num_bands*num_bands
+          read (mmn_in, '(a)', err=103, end=103)
+        end do
+        cycle
+      end if
       do n = 1, num_bands
         do m = 1, num_bands
           read (mmn_in, *, err=103, end=103) m_real, m_imag

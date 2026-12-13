@@ -45,3 +45,17 @@ QE 7.6 integrates on a log mesh cut at r = 10/alpha. That is a ~0.3-0.6 % error 
 for r = 2, 3 (radial decay exp(-alpha r/2), exp(-alpha r/3)) most of the function is cut off.
 develop (MR !2966) integrates on a uniform mesh out to 30 r/alpha. qe-patches/01 was written
 against 7.6, kept its integration, and is superseded by develop: do not use it.
+
+### End-to-end Amn check (`check_amn.py`)
+
+Recomputes A_mn(k) = <psi_mk|g_n> in Python from the plane-wave coefficients in `PREFIX.save`
+and the closed-form guiding functions (nothing taken from pw2wannier90), then compares with
+the `.amn` files. Norm-conserving, collinear runs only. Case: `cases/si_amncheck`
+(Si, NC pseudopotential, 4x4x4 k, 16 bands; projections Si:s r=1, Si:p r=2 zona=1.3, and a
+d r=3 zona=0.8 off-site with rotated axes; 13 projections). Result (2026-12-13):
+
+| pw2wannier90 | max abs(dA) (max abs(A) = 1.95) |
+|---|---|
+| QE develop fdfd371 | 6.2e-8 |
+| QE develop + qe-patches/02 | 6.2e-8 |
+| QE 7.6 release | 1.6 (r=1: 2e-3, r=2: 0.5, r=3: up to 2) |

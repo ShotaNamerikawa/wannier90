@@ -53,3 +53,20 @@ Mmn identical (1e-12), Amn 5e-9. Disentanglement identical. Wannierisation is no
 trajectory: after 200 iterations dOmega = 9e-6 A^2 of 380 A^2, centres 1.6e-5 A, bands 0.009 meV; the
 original code alone run on 3 instead of 4 MPI ranks differs by 1.4e-6 A^2 / 3e-6 A (200 it) and
 7.7e-6 A^2 / 6.5e-4 A (3000 it), against 3.1e-5 A^2 / 2.6e-3 A for the modified code at 3000 iterations.
+
+## Re-baseline on QE develop (fdfd371, 2026-12)
+
+QE develop already contains MR !2966 (tabulated guiding-function radial integrals, same idea as
+qe-patches/01, which is therefore obsolete) and MR !2977 (k+b wavefunctions exchanged between pools).
+compute_u_kb still applies the G shift with two FFTs per band, so qe-patches/02 still helps; it applies
+unchanged to develop (02-mmn-gshift-reindex-develop.patch). 4 MPI, Mmn identical to 1e-12.
+
+| system | develop (no -nk / -nk 4) | develop + 02 (-nk 4) | W90 original | W90 cycles 3-9 | total develop+W90 orig -> develop+02+W90 new |
+|---|---|---|---|---|---|
+| Si8 32WF | 19.2 s / 4.6 s | 3.5 s (u_kb 1.98 -> 0.78 s) | 10.1 s | 6.6 s | 14.7 s -> 10.1 s |
+| Bi2Te3 SOC 30WF | 104.4 s / 78.1 s | 12.7 s (u_kb 73.6 -> 9.0 s) | 10.2 s | 6.8 s | 88.3 s -> 19.5 s |
+
+Amn from develop differs from QE 7.6 by up to 6e-4: develop integrates the hydrogenic radial functions
+on a uniform mesh out to 30 r/alpha, whereas 7.6 used a log mesh cut at 10/alpha. For r=1, l=0 against
+the analytic transform the relative error is ~1e-3 in 7.6 and ~1e-8 in develop, so develop is the more
+accurate one. The effect on the final spread is small (Si8 Omega 79.215071059 vs 79.215071160 A^2).

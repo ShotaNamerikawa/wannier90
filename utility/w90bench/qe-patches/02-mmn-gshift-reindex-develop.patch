@@ -1,0 +1,97 @@
+diff --git a/PP/src/wannier_mod.f90 b/PP/src/wannier_mod.f90
+index db6ca58..a92f305 100644
+--- a/PP/src/wannier_mod.f90
++++ b/PP/src/wannier_mod.f90
+@@ -285,7 +285,7 @@ module wannier
+       USE mp_pools,        ONLY : my_pool_id
+       USE io_files,        ONLY : nwordwfc, iunwfc
+       USE control_flags,   ONLY : gamma_only
+-      USE gvect,           ONLY : gstart, g, ngm
++      USE gvect,           ONLY : gstart, g, ngm, mill
+       USE gvecw,           ONLY : gcutw
+       USE wvfct,           ONLY : nbnd, npwx
+       USE wavefunctions,   ONLY : psic
+@@ -349,6 +349,11 @@ module wannier
+       !
+       INTEGER, EXTERNAL :: global_kpoint_index
+       !
++      LOGICAL :: use_shift
++      !! .true. if the G-vector shift is done by re-indexing instead of two FFTs
++      INTEGER :: ig, j, pos, n1, n2, n3
++      INTEGER, ALLOCATABLE :: idx_b(:), map_k(:)
++      !
+       IF (PRESENT(evc_kb_m) .AND. (.NOT. gamma_only)) CALL errore("utility_compute_u_kb", &
+          "evc_kb_m can be used only in the Gamma-only case", 1)
+       !
+@@ -382,10 +387,44 @@ module wannier
+          evc_b(:, n_incl) = evc_b(:, n)
+       ENDDO
+       !
++      ! Multiplying by e^{-i g_kpb r} on the FFT grid is a cyclic shift of the
++      ! G grid, so when the FFT grid is not distributed (one process per pool)
++      ! the shift can be done by re-indexing: u_{k+b}(G) = psi_{k2}(G + g_kpb).
++      !
++      use_shift = (.NOT. zerophase_kb) .AND. (.NOT. gamma_only) .AND. (dffts%nproc == 1) &
++                  .AND. (ig_kb > 0)
++      IF (use_shift) THEN
++         ALLOCATE(idx_b(dffts%nnr), map_k(npw))
++         ! check that the grid index formula reproduces dffts%nl at k
++         DO ig = 1, npw
++            map_k(ig) = grid_pos(mill(:, igk_k(ig, ik)))
++            IF (map_k(ig) /= dffts%nl(igk_k(ig, ik))) use_shift = .FALSE.
++         ENDDO
++      ENDIF
++      IF (use_shift) THEN
++         idx_b(:) = 0
++         DO j = 1, npw_b
++            idx_b(dffts%nl(igk_kb(j))) = j
++         ENDDO
++         DO ig = 1, npw
++            map_k(ig) = idx_b(grid_pos(mill(:, igk_k(ig, ik)) + mill(:, ig_kb)))
++         ENDDO
++         DO n = 1, num_bands
++            DO ipol = 1, npol
++               DO ig = 1, npw
++                  j = map_k(ig)
++                  IF (j > 0) evc_kb(ig + (ipol-1)*npwx, n) = evc_b(j + (ipol-1)*npwx, n)
++               ENDDO
++            ENDDO
++         ENDDO
++         DEALLOCATE(idx_b, map_k)
++      ENDIF
++      IF (ALLOCATED(idx_b)) DEALLOCATE(idx_b, map_k)
++      !
+       ! Compute the phase e^{i * g_kpb * r} if phase is not 1.
+       ! Computed phase is used inside the loop over bands.
+       !
+-      IF (.NOT. zerophase_kb) THEN
++      IF (.NOT. zerophase_kb .AND. .NOT. use_shift) THEN
+          phase(:) = (0.0_DP, 0.0_DP)
+          IF (ig_kb > 0) phase( dffts%nl(ig_kb) ) = (1.0_DP, 0.0_DP)
+          CALL invfft('Wave', phase, dffts)
+@@ -394,6 +433,7 @@ module wannier
+       ! Loop over bands
+       !
+       DO n = 1, num_bands
++         IF (use_shift) EXIT
+          !
+          DO ipol = 1, npol
+             psic = (0.0_DP, 0.0_DP)
+@@ -444,6 +484,17 @@ module wannier
+       !
+       CALL stop_clock("compute_u_kb")
+       !
++   CONTAINS
++      !
++      INTEGER FUNCTION grid_pos(m)
++         !! Position on the (non-distributed) smooth FFT grid of the G vector with Miller indices m
++         INTEGER, INTENT(IN) :: m(3)
++         n1 = MODULO(m(1), dffts%nr1)
++         n2 = MODULO(m(2), dffts%nr2)
++         n3 = MODULO(m(3), dffts%nr3)
++         grid_pos = 1 + n1 + n2 * dffts%nr1x + n3 * dffts%nr1x * dffts%nr2x
++      END FUNCTION grid_pos
++      !
+    !----------------------------------------------------------------------------
+    END SUBROUTINE utility_compute_u_kb
+    !----------------------------------------------------------------------------

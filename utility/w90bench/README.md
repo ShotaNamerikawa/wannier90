@@ -64,3 +64,24 @@ d r=3 zona=0.8 off-site with rotated axes; 13 projections). Result (2026-12-13):
 
 Recomputes M_mn(k,b) = sum_G c*_mk(G) c_n,k2(G+G0) from the saved wavefunctions (NC, collinear).
 cases/si_amncheck with QE develop + qe-patches/02: max abs(dM) = 7.0e-13 (2026-12-13).
+
+### Ultrasoft, PAW and spinors (`check_overlaps.py`)
+
+Generalises check_amn.py / check_mmn.py: beta projectors from the UPF file (v1 or v2), the S
+operator in A_mn = <psi|S|g>, the augmentation term of M_mn with Q_ij(b) built from the Q^L
+radial functions and real Gaunt coefficients (UPF v1 Q inside r_inner rebuilt from PP_QFCOEF),
+sp/sp2/sp3 hybrids, and spinors (norm-conserving, spin axis +-z). Radial integrals stop at kkbeta
+as in pw.x. `--no-aug` drops the S/augmentation terms as a sensitivity test.
+All with QE develop + qe-patches/02 (2026-12-14):
+
+| case | pseudopotential | max abs(dA) | max abs(dM) |
+|---|---|---|---|
+| cases/si_amncheck | Si NC | 6.2e-8 | 7.0e-13 |
+| tutorial11 Si, 4x4x4 | Si USPP (Vanderbilt, UPF v1) | 2.0e-8 | 1.8e-11 |
+| cases/cu_paw | Cu PAW (pslibrary 0.2, UPF v2) | 2.6e-6 (1.2e-6 of max abs(A) per projection) | 6.3e-7 |
+| cases/bi2te3 | Bi, Te FR ONCV, SOC spinors | 6.5e-9 | 7.1e-13 |
+| cases/cu_paw with `--no-aug` | | 1.7 | 0.71 |
+
+The 1e-6 level for PAW is the precision of the projector integrals themselves: with the same
+projectors, the QE wavefunctions satisfy <psi_m|S|psi_n> = delta_mn only to 1e-6 (k = Gamma)
+to 1e-7 (other k), because pw.x interpolates the projector tables in q.

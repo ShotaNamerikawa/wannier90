@@ -1,0 +1,16 @@
+&control
+ calculation='scf', prefix='cu', outdir='./', pseudo_dir='/home/claude/wannier90/pseudo'
+/
+&system
+ ibrav=2, celldm(1)=6.82, nat=1, ntyp=1, ecutwfc=40.0, ecutrho=320.0,
+ occupations='smearing', smearing='mv', degauss=0.02
+/
+&electrons
+ conv_thr=1e-10
+/
+ATOMIC_SPECIES
+Cu 63.546 Cu.pbe-dn-kjpaw_psl.0.2.UPF
+ATOMIC_POSITIONS crystal
+Cu 0.0 0.0 0.0
+K_POINTS automatic
+8 8 8 0 0 0

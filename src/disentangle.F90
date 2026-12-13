@@ -2468,6 +2468,11 @@ contains
     ! Internal variables
     integer :: i, j, l, m, n, nn, nkp, nkp2, info, ierr, ndimk, p
     integer :: icompflag, iter, ndiff
+    ! merged Omega_I / Z-matrix pass (not used with site symmetry)
+    logical :: merge_z, froz_cached, need_z
+    real(kind=dp) :: rsumf
+    real(kind=dp), allocatable :: froz_cache(:)
+    complex(kind=dp), allocatable :: cbw_nf(:, :)
     ! work arrays for ZHEEVR on the Z matrix
     integer :: nsel, lzw, lzr, lzi
     integer, allocatable :: isuppz(:), ziwork(:)
@@ -2675,6 +2680,9 @@ contains
     ! ------------------
     ! BIG ITERATION LOOP
     ! ------------------
+    merge_z = .not. lsitesymmetry
+    froz_cached = .false.
+    allocate (froz_cache(ranknk), cbw_nf(num_bands, num_wann))
     do iter = 1, dis_control%num_iter
 
       if (print_output%timing_level > 1) call io_stopwatch_start('dis: extract_1', timer)
@@ -2758,6 +2766,11 @@ contains
           if (lsitesymmetry) then
             call set_error_fatal(error, 'not implemented in symmetry-adapted mode', comm)
             return
+          end if
+          if (froz_cached) then
+            ! computed with the same U in the merged pass of the previous iteration
+            wkomegai1_loc(nkp_loc) = wkomegai1_loc(nkp_loc) - froz_cache(nkp_loc)
+            cycle
           end if
           do nn = 1, kmesh_info%nntot
             nkp2 = kmesh_info%nnlist(nkp, nn)
@@ -2951,6 +2964,56 @@ contains
       if (print_output%timing_level > 1) call io_stopwatch_start('dis: extract_4', timer)
 
       womegai = 0.0_dp
+      if (merge_z) then
+        ! One pass over (k, b) with the updated U gives, from the same product M U_{k+b}:
+        ! Omega_I (this step), the frozen-state part of Omega_I1 (next iteration's extract_2)
+        ! and the next Z matrix (czmat_out), instead of three separate passes.
+        do nkp_loc = 1, ranknk
+          nkp = global_k(nkp_loc)
+          wkomegai = 0.0_dp
+          froz_cache(nkp_loc) = 0.0_dp
+          ndimk = dis_manifold%ndimwin(nkp) - ndimfroz(nkp)
+          need_z = (num_wann .gt. ndimfroz(nkp))
+          if (need_z) czmat_out_loc(:, :, nkp_loc) = cmplx_0
+          do nn = 1, kmesh_info%nntot
+            nkp2 = kmesh_info%nnlist(nkp, nn)
+            call zgemm('N', 'N', num_bands, num_wann, dis_manifold%ndimwin(nkp2), cmplx_1, &
+                       m_matrix_orig_local(:, :, nn, nkp_loc), num_bands, u_matrix_opt(:, :, nkp2), &
+                       num_bands, cmplx_0, cbw, num_bands)
+            call zgemm('C', 'N', num_wann, num_wann, dis_manifold%ndimwin(nkp), cmplx_1, &
+                       u_matrix_opt(:, :, nkp), num_bands, cbw, num_bands, cmplx_0, cww, num_wann)
+            rsum = 0.0_dp
+            rsumf = 0.0_dp
+            do n = 1, num_wann
+              do m = 1, num_wann
+                rsum = rsum + real(cww(m, n), dp)**2 + aimag(cww(m, n))**2
+              end do
+              do m = 1, ndimfroz(nkp)
+                rsumf = rsumf + real(cww(m, n), dp)**2 + aimag(cww(m, n))**2
+              end do
+            end do
+            wkomegai = wkomegai + kmesh_info%wb(nn)*rsum
+            froz_cache(nkp_loc) = froz_cache(nkp_loc) + kmesh_info%wb(nn)*rsumf
+            if (need_z) then
+              do n = 1, ndimk
+                cbw_nf(n, 1:num_wann) = cbw(indxnfroz(n, nkp), 1:num_wann)
+              end do
+              call zherk('U', 'N', ndimk, num_wann, kmesh_info%wb(nn), cbw_nf, num_bands, 1.0_dp, &
+                         czmat_out_loc(:, :, nkp_loc), num_bands)
+            end if
+          end do
+          if (need_z) then
+            do n = 1, ndimk
+              do m = 1, n - 1
+                czmat_out_loc(n, m, nkp_loc) = conjg(czmat_out_loc(m, n, nkp_loc))
+              end do
+            end do
+          end if
+          wkomegai = real(num_wann, dp)*kmesh_info%wbtot - wkomegai
+          womegai = womegai + wkomegai
+        end do
+        froz_cached = .true.
+      else
       do nkp_loc = 1, ranknk
         nkp = global_k(nkp_loc)
         wkomegai = 0.0_dp
@@ -2972,6 +3035,7 @@ contains
         wkomegai = real(num_wann, dp)*kmesh_info%wbtot - wkomegai
         womegai = womegai + wkomegai
       end do
+      end if
 
       call comms_allreduce(womegai, 1, 'SUM', error, comm)
       if (allocated(error)) return
@@ -2987,7 +3051,9 @@ contains
 124   format(2x, i6, 3x, f14.8, 3x, f14.8, 6x, es10.3, 2x, f8.2, 4x, '<-- DIS')
 
       ! Construct the updated Z matrix, CZMAT_OUT, at k points w/ non-frozen s
+      ! (already done in the merged pass above when merge_z)
       do nkp_loc = 1, ranknk
+        if (merge_z) exit
         nkp = global_k(nkp_loc)
         if (num_wann .gt. ndimfroz(nkp)) then
           call internal_zmatrix(cbw, czmat_out_loc(:, :, nkp_loc), m_matrix_orig_local, &

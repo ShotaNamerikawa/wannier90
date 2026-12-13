@@ -78,7 +78,7 @@ def main():
     res["stages"]["scf"] = run(mpi + [f"{QE}/pw.x", "-nk", str(a.np)], f"{s}.scf", "scf.out")
     res["stages"]["nscf"] = run(mpi + [f"{QE}/pw.x", "-nk", str(a.np)], f"{s}.nscf", "nscf.out")
     res["stages"]["w90_pp"] = run([f"{W90}/wannier90.x", "-pp", s], None, "w90pp.log")
-    res["stages"]["pw2wannier90"] = run(mpi + [f"{QE}/pw2wannier90.x"], f"{s}.pw2wan", "pw2wan.out")
+    res["stages"]["pw2wannier90"] = run(mpi + [os.environ.get("P2W", f"{QE}/pw2wannier90.x"), "-nk", str(a.np)], f"{s}.pw2wan", "pw2wan.out")
     res["stages"]["wannier90"] = run(mpi + [f"{W90}/wannier90.x", s], None, "w90.log")
     res["pw2wan_clocks"] = qe_clocks("pw2wan.out")
     res["nscf_clocks"] = {k: v for k, v in qe_clocks("nscf.out").items() if k in ("PWSCF", "electrons", "c_bands", "init_run")}

@@ -22,3 +22,15 @@ container's run-to-run variation (+-10 %) is as large as the remaining gains.
 | 8 | disentangle: Z-matrix diagonalisation with ZHEEVR RANGE='A' and keep the top num_wann-ndimfroz pairs, instead of RANGE='I' (the subset path is ~2x slower for 24x24 in OpenBLAS LAPACK) | src/disentangle.F90 | Si8 serial wannier90.x (interleaved with cycle-7 binary); dis: extract_3 | 13.1-14.0 s; 2.39-2.45 s | 12.3-13.1 s; 1.34-1.45 s | 4 systems vs original: Omega <= 9e-8 A^2, centres <= 1e-6 A, spreads <= 8e-7 A^2, bands <= 0.015 meV |
 | - | (tried, reverted) replace the per-iteration MPI_Allreduce of cdq / u_matrix_opt with an in-place MPI_Allgatherv | src/comms.F90 etc. | Si8 wannier90.x 4 MPI interleaved | 5.03-5.72 s | 5.01-5.28 s | within noise on one 4-core node (micro-benchmark: 0.5 -> 0.16 ms per 1 MB call); may matter on multi-node runs. Patch kept out of the branch |
 | 9 | overlap_read: every rank still reads the whole .mmn, but only parses the blocks of its own k-points and skips the other records unconverted | src/overlap.F90 | Si8 wannier90.x 4 MPI (interleaved with cycle-8 binary); overlap: read | 5.68-6.09 s; 0.58-0.79 s | 5.19-5.45 s; 0.32-0.48 s | 4 systems (4 MPI) + Cu (3 MPI, uneven split) vs original: results identical to cycle 8 |
+
+## End-to-end after cycle 9 (Si8 32WF, 4x4x4 k, 4 MPI, 3 interleaved runs)
+
+| | pw2wannier90.x | wannier90.x | total |
+|---|---|---|---|
+| original QE 7.6 + Wannier90 | 21.6-24.8 s | 7.6-9.2 s | 29.1-34.0 s |
+| cycles 1-9 | 3.7-3.8 s | 5.1-5.3 s | 8.9-9.1 s |
+
+Final Omega differs by 3e-7 A^2. Stopped here: every remaining item is below ~0.6 s
+(wannierise ZHEEVD/ZGEMM on 32x32 matrices already run near the single-core BLAS peak,
+the Z-matrix ZHEEVR, formatted .mmn write/read, wavefunction reads in pw2wannier90),
+and changing any one of them moves the total by less than the run-to-run noise.

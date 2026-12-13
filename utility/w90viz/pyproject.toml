@@ -1,0 +1,13 @@
+[project]
+name = "w90viz"
+version = "0.1.0"
+description = "Quality report (HTML) for Wannier90 outputs: spread convergence, DFT vs Wannier bands, centre symmetry, hopping decay, WF shapes"
+requires-python = ">=3.9"
+dependencies = ["numpy", "plotly>=5", "spglib>=2"]
+
+[project.scripts]
+w90viz = "w90viz.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"

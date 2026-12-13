@@ -1,0 +1,82 @@
+diff --git a/PP/src/pw2wannier90.f90 b/PP/src/pw2wannier90.f90
+index 8273414..35a605e 100644
+--- a/PP/src/pw2wannier90.f90
++++ b/PP/src/pw2wannier90.f90
+@@ -1087,6 +1087,7 @@ PROGRAM pw2wannier90
+      CALL print_clock('init_pw2wan')
+      CALL print_clock('compute_dmn')
+      CALL print_clock('compute_amn')
++     CALL print_clock('radialpart')
+      CALL print_clock('compute_mmn')
+      CALL print_clock('compute_spin')
+      CALL print_clock('compute_immn')
+@@ -6666,7 +6667,9 @@ SUBROUTINE generate_guiding_functions(ik)
+       !
+       gf(:,iw) = (0.d0,0.d0)
+ 
+-      CALL radialpart(npw, qg, alpha_w(iw), r_w(iw), lmax, radial)
++      CALL start_clock('radialpart')
++      CALL radialpart_tab(npw, qg, iw, lmax, radial)
++      CALL stop_clock('radialpart')
+ 
+       DO lm = 1, lmax2
+          IF ( abs(csph(lm,iw)) < eps8 ) CYCLE
+@@ -7509,6 +7512,58 @@ END FUNCTION fy3x2my2
+ !
+ !
+ !-----------------------------------------------------------------------
++SUBROUTINE radialpart_tab(ng, q, iw, lmax, radial)
++  !! Tabulated version of radialpart: the radial Bessel integrals for projection
++  !! iw are computed once on a uniform q grid and then interpolated (4-point Lagrange),
++  !! instead of being recomputed for every G vector at every k point.
++  USE kinds,      ONLY : dp
++  USE wannier,    ONLY : n_proj, alpha_w, r_w
++  USE gvecw,      ONLY : ecutwfc
++  IMPLICIT NONE
++  INTEGER, INTENT(IN) :: ng, iw, lmax
++  REAL(DP), INTENT(IN) :: q(ng)
++  REAL(DP), INTENT(OUT) :: radial(ng,0:lmax)
++  REAL(DP), PARAMETER :: dq = 0.01_dp
++  REAL(DP), ALLOCATABLE, SAVE :: tab(:,:,:)
++  LOGICAL, ALLOCATABLE, SAVE :: done(:)
++  INTEGER, SAVE :: nq = 0
++  REAL(DP), ALLOCATABLE :: qgrid(:)
++  REAL(DP) :: px, ux, vx, wx
++  INTEGER :: iq, ig, l, i0, i1, i2, i3
++  !
++  IF (.NOT. ALLOCATED(tab)) THEN
++     nq = INT( (SQRT(ecutwfc) + 2.0_dp) / dq ) + 4
++     ALLOCATE(tab(nq, 0:lmax, n_proj), done(n_proj))
++     done = .FALSE.
++  ENDIF
++  IF (.NOT. done(iw)) THEN
++     ALLOCATE(qgrid(nq))
++     DO iq = 1, nq
++        qgrid(iq) = (iq - 1) * dq
++     ENDDO
++     CALL radialpart(nq, qgrid, alpha_w(iw), r_w(iw), lmax, tab(:,:,iw))
++     DEALLOCATE(qgrid)
++     done(iw) = .TRUE.
++  ENDIF
++  DO ig = 1, ng
++     px = q(ig) / dq - INT(q(ig) / dq)
++     ux = 1.0_dp - px
++     vx = 2.0_dp - px
++     wx = 3.0_dp - px
++     i0 = INT(q(ig) / dq) + 1
++     i1 = i0 + 1
++     i2 = i0 + 2
++     i3 = i0 + 3
++     IF (i3 > nq) CALL errore('radialpart_tab', 'q out of table range', 1)
++     DO l = 0, lmax
++        radial(ig,l) = tab(i0,l,iw) * ux * vx * wx / 6.0_dp + &
++                       tab(i1,l,iw) * px * vx * wx / 2.0_dp - &
++                       tab(i2,l,iw) * px * ux * wx / 2.0_dp + &
++                       tab(i3,l,iw) * px * ux * vx / 6.0_dp
++     ENDDO
++  ENDDO
++END SUBROUTINE radialpart_tab
++
+ SUBROUTINE radialpart(ng, q, alfa, rvalue, lmax, radial)
+   !-----------------------------------------------------------------------
+   !

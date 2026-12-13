@@ -12,3 +12,4 @@ final Omega, centres, spreads and Wannier-interpolated bands on 300 random k (se
 
 Notes for cycle 3: u_and_m 2.9 s -> 1.1-1.7 s, zmatrix 0.60 s -> 0.33 s. extract_3 is dominated by the
 all-reduce of u_matrix_opt and did not change. Timings in this container vary by about +-10 %.
+| 4 | Mmn: apply the k+b reciprocal-lattice shift by re-indexing G vectors instead of an inverse FFT, a phase multiply and a forward FFT per band (used when the FFT grid is not distributed, i.e. one process per pool; falls back to FFT otherwise) | QE pw2wannier90 (`qe-patches/02-mmn-gshift-reindex.patch`, on top of 01) | pw2wannier90 -nk 4 wall; compute_u_kb | Si8: 4.45 s (u_kb 1.46 s); Si 8^3: 2.77 s (0.89 s) | Si8: 3.41 s (0.66 s); Si 8^3: 2.05 s (0.32 s) | Si/Cu/BaTiO3/Si8: Amn identical, Mmn differ by <= 1e-12 (print precision) (cmp_p2w.py) |

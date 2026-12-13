@@ -158,7 +158,10 @@ contains
     complex(kind=dp), allocatable  :: dir_vec(:, :, :)
     real(kind=dp), allocatable     :: dir_val(:, :)
     logical                        :: dir_ok
-    integer                        :: dir_info
+    integer                        :: dir_info, dir_lz, dir_lr, dir_li
+    complex(kind=dp), allocatable  :: dir_zwork(:)
+    real(kind=dp), allocatable     :: dir_rwork(:)
+    integer, allocatable           :: dir_iwork(:)
     real(kind=dp)                  :: dir_scale
     complex(kind=dp), allocatable  :: cz(:, :)
     complex(kind=dp), allocatable  :: cmtmp(:, :), tmp_cdq(:, :)
@@ -631,10 +634,21 @@ contains
       if ((.not. wann_control%lfixstep) .and. (.not. lsitesymmetry)) then
         if (print_output%timing_level > 1) call io_stopwatch_start('wann: main: dir_eig', timer)
         dir_ok = .true.
+        if (.not. allocated(dir_zwork)) then
+          ! workspace query for the divide-and-conquer solver (much faster than the
+          ! unblocked ZHEEV with the minimal workspace used elsewhere)
+          allocate (dir_zwork(1), dir_rwork(1), dir_iwork(1))
+          call zheevd('V', 'U', num_wann, dir_vec(:, :, 1), num_wann, dir_val(:, 1), dir_zwork, -1, &
+                      dir_rwork, -1, dir_iwork, -1, dir_info)
+          dir_lz = max(1, int(real(dir_zwork(1)))); dir_lr = max(1, int(dir_rwork(1)))
+          dir_li = max(1, dir_iwork(1))
+          deallocate (dir_zwork, dir_rwork, dir_iwork)
+          allocate (dir_zwork(dir_lz), dir_rwork(dir_lr), dir_iwork(dir_li))
+        end if
         do nkp_loc = 1, nkrank
           dir_vec(:, :, nkp_loc) = cmplx_i*cdqkeep_loc(:, :, nkp_loc)
-          call zheev('V', 'U', num_wann, dir_vec(:, :, nkp_loc), num_wann, dir_val(:, nkp_loc), &
-                     cwork, 4*num_wann, rwork, dir_info)
+          call zheevd('V', 'U', num_wann, dir_vec(:, :, nkp_loc), num_wann, dir_val(:, nkp_loc), &
+                      dir_zwork, dir_lz, dir_rwork, dir_lr, dir_iwork, dir_li, dir_info)
           if (dir_info .ne. 0) dir_ok = .false.
         end do
         if (print_output%timing_level > 1) call io_stopwatch_stop('wann: main: dir_eig', timer)
@@ -1001,6 +1015,7 @@ contains
       return
     end if
     deallocate (dir_vec, dir_val)
+    if (allocated(dir_zwork)) deallocate (dir_zwork, dir_rwork, dir_iwork)
     deallocate (cdqkeep_loc, stat=ierr)
     if (ierr /= 0) then
       call set_error_dealloc(error, 'Error in deallocating cdqkeep_loc in wann_main', comm)
